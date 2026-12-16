@@ -1,5 +1,7 @@
 import React, { createContext, useContext, useState, useEffect, useRef, useCallback } from 'react';
-import { supabase } from '@/lib/supabase';
+import { supabase, isSupabaseConfigured } from '@/lib/supabase';
+import { localSession } from '@/lib/localSession';
+import { storage } from '@/lib/storage';
 import { useAuth } from '@/contexts/AuthContext';
 import { Workspace, WorkspaceCounts } from '@/types/workspace';
 
@@ -33,33 +35,48 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
   const activeUserIdRef = useRef<string | null>(null);
 
+  const isLocalOnlyMode = useCallback((userId: string): boolean => {
+    return (
+      !isSupabaseConfigured ||
+      Boolean(localSession.get()) ||
+      userId === '00000000-0000-0000-0000-000000000001'
+    );
+  }, []);
+
+  const getLocalCounts = useCallback((): WorkspaceCounts => {
+    return {
+      datasetCount: storage.getDatasets(false).length,
+      preprocessingCount: storage.getPreprocessingJobs().length,
+      modelCount: storage.getModels(false).length,
+      federatedRoundCount: 0,
+    };
+  }, []);
+
   const fetchWorkspaceCounts = useCallback(async (wsId: string): Promise<WorkspaceCounts> => {
+    if (!isSupabaseConfigured || wsId.startsWith('personal-ws-') || localSession.get()) {
+      return getLocalCounts();
+    }
+
     let datasetCount = 0;
     let preprocessingCount = 0;
     let modelCount = 0;
     let federatedRoundCount = 0;
 
     try {
-      // 1. Dataset count strictly scoped to active workspace
-      const { count: dsCount, error: dsErr } = await supabase
-        .from('datasets')
-        .select('id', { count: 'exact', head: true })
-        .eq('workspace_id', wsId);
+      const [dsRes, prepRes, mdRes, flRes] = await Promise.allSettled([
+        supabase.from('datasets').select('id', { count: 'exact', head: true }).eq('workspace_id', wsId),
+        supabase.from('preprocessing_jobs').select('id, datasets!inner(workspace_id)', { count: 'exact', head: true }).eq('datasets.workspace_id', wsId),
+        supabase.from('model_runs').select('id, datasets!inner(workspace_id)', { count: 'exact', head: true }).eq('datasets.workspace_id', wsId),
+        supabase.from('federated_rounds').select('id, datasets!inner(workspace_id)', { count: 'exact', head: true }).eq('datasets.workspace_id', wsId),
+      ]);
 
-      if (!dsErr && dsCount !== null) {
-        datasetCount = dsCount;
+      if (dsRes.status === 'fulfilled' && !dsRes.value.error && dsRes.value.count !== null) {
+        datasetCount = dsRes.value.count;
       }
 
-      // 2. Preprocessing jobs count scoped to datasets in active workspace
-      const { count: prepCount, error: prepErr } = await supabase
-        .from('preprocessing_jobs')
-        .select('id, datasets!inner(workspace_id)', { count: 'exact', head: true })
-        .eq('datasets.workspace_id', wsId);
-
-      if (!prepErr && prepCount !== null) {
-        preprocessingCount = prepCount;
+      if (prepRes.status === 'fulfilled' && !prepRes.value.error && prepRes.value.count !== null) {
+        preprocessingCount = prepRes.value.count;
       } else {
-        // Fallback for direct workspace_id if present
         const { count: directPrep, error: directPrepErr } = await supabase
           .from('preprocessing_jobs')
           .select('id', { count: 'exact', head: true })
@@ -69,26 +86,13 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         }
       }
 
-      // 3. Model runs count strictly scoped to active workspace
-      const { count: mdCount, error: mdErr } = await supabase
-        .from('model_runs')
-        .select('id, datasets!inner(workspace_id)', { count: 'exact', head: true })
-        .eq('datasets.workspace_id', wsId);
-
-      if (!mdErr && mdCount !== null) {
-        modelCount = mdCount;
+      if (mdRes.status === 'fulfilled' && !mdRes.value.error && mdRes.value.count !== null) {
+        modelCount = mdRes.value.count;
       }
 
-      // 4. Federated learning rounds count strictly scoped to active workspace
-      const { count: flCount, error: flErr } = await supabase
-        .from('federated_rounds')
-        .select('id, datasets!inner(workspace_id)', { count: 'exact', head: true })
-        .eq('datasets.workspace_id', wsId);
-
-      if (!flErr && flCount !== null) {
-        federatedRoundCount = flCount;
+      if (flRes.status === 'fulfilled' && !flRes.value.error && flRes.value.count !== null) {
+        federatedRoundCount = flRes.value.count;
       } else {
-        // Fallback for direct workspace_id if present on table
         const { count: flDirect, error: flDirErr } = await supabase
           .from('federated_rounds')
           .select('id', { count: 'exact', head: true })
@@ -107,9 +111,25 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       modelCount,
       federatedRoundCount,
     };
-  }, []);
+  }, [getLocalCounts]);
 
   const loadPersonalWorkspace = useCallback(async (userId: string, userName?: string): Promise<Workspace | null> => {
+    const defaultWorkspaceName = userName
+      ? `${userName}'s Workspace`
+      : 'Personal Research Workspace';
+
+    // Instant local workspace resolution for demo / local researcher / unconfigured Supabase
+    if (isLocalOnlyMode(userId)) {
+      return {
+        id: `personal-ws-${userId.slice(0, 8)}`,
+        name: defaultWorkspaceName,
+        is_personal: true,
+        owner_id: userId,
+        created_at: new Date().toISOString(),
+        isFallback: true,
+      };
+    }
+
     // 1. First, check if the authenticated researcher already has a personal or owned workspace
     try {
       const { data: existingWorkspaces, error: selectErr } = await supabase
@@ -130,10 +150,6 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     }
 
     // 2. No workspace found; invoke existing RPC public.create_workspace(workspace_name, personal)
-    const defaultWorkspaceName = userName
-      ? `${userName}'s Workspace`
-      : 'Personal Research Workspace';
-
     try {
       const { data: rpcResult, error: rpcErr } = await supabase.rpc('create_workspace', {
         workspace_name: defaultWorkspaceName,
@@ -186,7 +202,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       created_at: new Date().toISOString(),
       isFallback: true,
     };
-  }, []);
+  }, [isLocalOnlyMode]);
 
   const initOrRefresh = useCallback(async () => {
     if (!user) {

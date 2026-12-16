@@ -32,10 +32,10 @@ export const DisclaimerBanner: React.FC<DisclaimerBannerProps> = ({
   if (type === 'backend-offline') {
     return (
       <div
-        className={`bg-warmAmber-50/70 border border-warmAmber-200 p-3 rounded flex items-start gap-3 ${className}`}
+        className={`bg-[#FFFBEB] border border-[#FDE68A] px-4 py-3 rounded-2xl flex items-start gap-3 ${className}`}
       >
-        <AlertTriangle className="w-4 h-4 text-warmAmber-700 flex-shrink-0 mt-0.5" />
-        <div className="text-xs text-warmAmber-900 flex-1">
+        <AlertTriangle className="w-4 h-4 text-[#D97706] flex-shrink-0 mt-0.5" />
+        <div className="text-xs text-[#92400E] flex-1">
           <span className="font-semibold block sm:inline">FastAPI Backend Disconnected: </span>
           {message ||
             'Running in offline mode. Connect to FastAPI backend at http://localhost:8000 to enable real-time inference and training.'}

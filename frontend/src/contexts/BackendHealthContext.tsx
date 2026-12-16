@@ -42,7 +42,7 @@ export const BackendHealthProvider: React.FC<{ children: React.ReactNode }> = ({
       const start = performance.now();
       try {
         const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), 8000);
+        const timeoutId = setTimeout(() => controller.abort(), 2500);
 
         const res = await fetch(`${cleanUrl}/health`, {
           method: 'GET',
@@ -99,7 +99,7 @@ export const BackendHealthProvider: React.FC<{ children: React.ReactNode }> = ({
         let errorDetails = 'Connection refused';
         if (err instanceof Error) {
           if (err.name === 'AbortError' || err.message?.includes('aborted')) {
-            errorDetails = 'Request timed out after 8s';
+            errorDetails = 'Request timed out after 2.5s';
           } else {
             errorDetails = err.message;
           }
@@ -123,8 +123,8 @@ export const BackendHealthProvider: React.FC<{ children: React.ReactNode }> = ({
     // Initial health check on mount
     checkHealth(undefined, false);
 
-    // Dynamic heartbeat: fast 5s probe when offline to recover immediately, 30s when online
-    const intervalTime = status === 'offline' ? 5000 : 30000;
+    // Dynamic heartbeat: 10s probe when offline, 30s when online
+    const intervalTime = status === 'offline' ? 10000 : 30000;
     const interval = setInterval(() => {
       checkHealth(undefined, false);
     }, intervalTime);

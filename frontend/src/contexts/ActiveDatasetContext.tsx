@@ -2,6 +2,8 @@ import React, { createContext, useContext, useState, useEffect, useCallback } fr
 import { Dataset } from '@/types/dataset';
 import { BatchClassificationResult } from '@/types/detection';
 import { storage } from '@/lib/storage';
+import { isSupabaseConfigured } from '@/lib/supabase';
+import { localSession } from '@/lib/localSession';
 import { fetchWorkspaceDatasets, downloadDatasetBlob } from '@/lib/datasetService';
 import { useWorkspace } from '@/contexts/WorkspaceContext';
 import { apiClient } from '@/api/client';
@@ -104,8 +106,13 @@ export const ActiveDatasetProvider: React.FC<{ children: React.ReactNode }> = ({
         return;
       }
 
-      // 2. Fetch from Supabase workspace datasets if workspace is present
-      if (workspace?.id) {
+      // 2. Fetch from Supabase workspace datasets only for remote Supabase workspaces
+      if (
+        workspace?.id &&
+        !workspace.isFallback &&
+        isSupabaseConfigured &&
+        !localSession.get()
+      ) {
         try {
           const remoteList = await fetchWorkspaceDatasets(workspace.id);
           const remoteMatch = remoteList.find(d => d.id === id);
@@ -149,11 +156,24 @@ export const ActiveDatasetProvider: React.FC<{ children: React.ReactNode }> = ({
         const res = await apiClient.classifyDataset(activeDataset.id, modelId, forceIncompatible);
         setActivePredictions(res);
         return res;
-      } catch (directErr) {
+      } catch (directErr: any) {
+        const msg = String(directErr?.message || '');
+        const isSchemaOrValidationError =
+          /incompatible|schema validation failed|missing \d+ of \d+ mandatory features|must be a \.csv|not loaded|empty/i.test(msg);
+        const isLocalDataset =
+          activeDataset.id.startsWith('ds-local-') ||
+          !isSupabaseConfigured ||
+          Boolean(localSession.get()) ||
+          !activeDataset.storagePath ||
+          activeDataset.storagePath.startsWith('local://');
+
+        if (isSchemaOrValidationError || isLocalDataset) {
+          throw directErr;
+        }
         console.warn('Backend direct classify-dataset fell back to storage blob download:', directErr);
       }
 
-      // Fallback: download full storage blob and post via predictCsv
+      // Fallback: download full storage blob from Supabase and post via predictCsv
       if (activeDataset.storagePath) {
         const blob = await downloadDatasetBlob(activeDataset.storagePath);
         const file = new File([blob], activeDataset.filename || `${activeDataset.name}.csv`, {

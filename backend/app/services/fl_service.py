@@ -303,7 +303,27 @@ class FLService:
         try:
             aligned = CICIoT2023Adapter().align(df)
         except DatasetCompatibilityError as exc:
-            raise ValueError(f"'{dataset_name}' cannot be used for federated training: {exc}")
+            if not req.force_incompatible:
+                raise ValueError(f"'{dataset_name}' cannot be used for federated training: {exc}")
+            from app.services.ml_service import ml_service
+            aligned = CICIoT2023Adapter().align(df, fill_missing=ml_service.neutral_fill_values())
+            try:
+                from app.services.audit_service import audit_service
+                audit_service.record_event(
+                    severity="WARN",
+                    category="FEDERATED",
+                    message=(
+                        f"FORCED FedAvg training on incompatible dataset '{dataset_name}': "
+                        f"{len(aligned.report.get('imputed_features', []))} of 39 features filled with training means."
+                    ),
+                    component="FLService",
+                    details={
+                        "dataset_name": dataset_name,
+                        "imputed_features": aligned.report.get("imputed_features", []),
+                    },
+                )
+            except Exception:
+                pass
         if aligned.labels is None:
             raise ValueError(f"'{dataset_name}' has no label column, so clients cannot train on it.")
 
@@ -311,6 +331,27 @@ class FLService:
         y = y.astype(np.int64)
         K = min(req.num_clients, 10)
         present = [CLASSES[c] for c in np.unique(y)]
+        rng = np.random.default_rng(req.seed)
+        paired_benign_rows = 0
+
+        if len(present) == 1 and req.pair_with_benign and present[0] != "Benign":
+            x_cache_path = self.cache_dir / "X_clean.npy"
+            y_cache_path = self.cache_dir / "y_clean.npy"
+            if x_cache_path.exists() and y_cache_path.exists():
+                X_cache = np.load(x_cache_path, mmap_mode="r")
+                y_cache = np.load(y_cache_path, mmap_mode="r")
+                benign_id = CLASSES.index("Benign")
+                benign_indices = np.where(y_cache == benign_id)[0]
+                if len(benign_indices) > 0:
+                    n_take = min(int(len(y)), int(len(benign_indices)))
+                    chosen = rng.choice(benign_indices, size=n_take, replace=False)
+                    X_benign = np.asarray(X_cache[chosen], dtype=X.dtype)
+                    y_benign = np.full(n_take, benign_id, dtype=np.int64)
+                    X = np.vstack([X, X_benign])
+                    y = np.concatenate([y, y_benign])
+                    paired_benign_rows = n_take
+                    present = [CLASSES[c] for c in np.unique(y)]
+
         need = int(np.ceil(K * self.MIN_ROWS_PER_CLIENT / (1 - self.TEST_FRACTION)))
         if len(present) < 2:
             raise ValueError(
@@ -324,7 +365,6 @@ class FLService:
                 f"{need} rows ({self.MIN_ROWS_PER_CLIENT} per client plus a {int(self.TEST_FRACTION*100)}% test set)."
             )
 
-        rng = np.random.default_rng(req.seed)
         test_parts, pool_parts = [], []
         for c in np.unique(y):
             ci = rng.permutation(np.where(y == c)[0])
@@ -347,11 +387,21 @@ class FLService:
         for sh in shards:
             tr, va = local_split(np.asarray(sh), y, rng, 0.10)
             train_idx.append(tr); val_idx.append(va if len(va) else tr[:1])
+        is_forced = bool(aligned.report.get("forced_compatibility"))
+        imputed_features = list(aligned.report.get("imputed_features", []))
         return {
             "X": X, "y": y, "train": train_idx, "val": val_idx, "test": test_idx,
             "info": {"kind": "uploaded_dataset", "dataset_id": req.dataset_id, "dataset_name": dataset_name,
                      "rows_used": int(len(y)), "test_rows": int(len(test_idx)),
                      "classes_present": present, "cleaning": stats,
+                     "paired_with_benign_cache": paired_benign_rows > 0,
+                     "benign_rows_paired": int(paired_benign_rows),
+                     "forced_compatibility": is_forced,
+                     "imputed_features": imputed_features,
+                     "compatibility_warning": (
+                         f"FORCED RUN — NOT VALID: {len(imputed_features)} of 39 canonical features were missing "
+                         "and filled with training means."
+                     ) if is_forced else None,
                      "partition": "dirichlet" if scenario.startswith("A_dir") else "iid"},
         }
 

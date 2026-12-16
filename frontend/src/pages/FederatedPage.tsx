@@ -26,15 +26,36 @@ import { useActiveDataset } from '@/contexts/ActiveDatasetContext';
 export const FederatedPage: React.FC = () => {
   const { success, info, error } = useToast();
   const { activeDataset } = useActiveDataset();
-  // Train on the selected dataset by default; the benchmark cache stays available.
+
+  // Detect whether the active dataset has only 1 usable class
+  const nonZeroClasses = (activeDataset?.classDistribution || []).filter(c => c.count > 0);
+  const isSingleClassDataset = nonZeroClasses.length === 1;
+  const singleClassName = isSingleClassDataset ? nonZeroClasses[0].className : null;
+  const isSingleBenignOnly =
+    isSingleClassDataset && singleClassName?.toLowerCase() === 'benign';
+
+  // Train on the selected dataset by default (benchmark when active is Benign-only).
   const [trainOn, setTrainOn] = useState<'active' | 'benchmark'>('active');
-  const useActive = trainOn === 'active' && !!activeDataset;
+
+  useEffect(() => {
+    if (isSingleBenignOnly) {
+      setTrainOn('benchmark');
+    }
+  }, [isSingleBenignOnly, activeDataset?.id]);
+
+  const useActive = trainOn === 'active' && !!activeDataset && !isSingleBenignOnly;
+  const shouldPairBenign = useActive && isSingleClassDataset && !isSingleBenignOnly;
 
   const [experiment, setExperiment] = useState<FLExperiment | null>(null);
   const [selectedClient, setSelectedClient] = useState<FLClient | null>(null);
   const [isConfigModalOpen, setIsConfigModalOpen] = useState(false);
   const [isTraining, setIsTraining] = useState(false);
   const [activeJobId, setActiveJobId] = useState<string | null>(null);
+  const [incompatibleReason, setIncompatibleReason] = useState<string | null>(null);
+
+  useEffect(() => {
+    setIncompatibleReason(null);
+  }, [activeDataset?.id, trainOn]);
 
   // Form State for Experiment Config
   const [roundsTotal, setRoundsTotal] = useState(20);
@@ -67,16 +88,22 @@ export const FederatedPage: React.FC = () => {
     loadExperiment();
   }, []);
 
-  const handleStartTraining = async () => {
+  const handleStartTraining = async (forceIncompatible = false) => {
     setIsTraining(true);
+    setIncompatibleReason(null);
     try {
       let scenario = 'A_iid';
       if (partitionStrategy === 'non_iid_dirichlet') {
         scenario = dirichletAlpha <= 0.2 ? 'A_dir0.1' : 'A_dir0.5';
       }
 
-      const sourceName = useActive ? activeDataset!.name : 'CIC-IoT-2023 benchmark';
-      const res: any = await apiClient.startFLTraining({
+      const sourceName = useActive
+        ? shouldPairBenign
+          ? `${activeDataset!.name} + Benign baseline`
+          : activeDataset!.name
+        : 'CIC-IoT-2023 benchmark';
+
+      const basePayload = {
         scenario,
         rounds: roundsTotal,
         local_epochs: localEpochs,
@@ -88,7 +115,29 @@ export const FederatedPage: React.FC = () => {
         // An uploaded dataset is used in full.
         max_samples_per_client: useActive ? undefined : 3000,
         dataset_id: useActive ? activeDataset!.id : undefined,
-      });
+        pair_with_benign: shouldPairBenign,
+        force_incompatible: forceIncompatible,
+      };
+
+      let res: any;
+      try {
+        res = await apiClient.startFLTraining(basePayload);
+      } catch (firstErr: any) {
+        const msg = String(firstErr?.message || '');
+        if (
+          useActive &&
+          !basePayload.pair_with_benign &&
+          msg.includes('only 1 usable class') &&
+          !msg.includes('(Benign)')
+        ) {
+          res = await apiClient.startFLTraining({
+            ...basePayload,
+            pair_with_benign: true,
+          });
+        } else {
+          throw firstErr;
+        }
+      }
 
       setActiveJobId(res.job_id);
       const src = res.data_source || {};
@@ -131,7 +180,13 @@ export const FederatedPage: React.FC = () => {
       }, 2000);
     } catch (err: any) {
       setIsTraining(false);
-      error('Failed to Start FL Training', err.message || 'Could not dispatch training job.');
+      const msg = String(err?.message || 'Could not dispatch training job.');
+      const isSchemaIncompatible =
+        /incompatible|schema validation failed|missing \d+ of \d+ mandatory features/i.test(msg);
+      if (!forceIncompatible && isSchemaIncompatible && useActive) {
+        setIncompatibleReason(msg);
+      }
+      error('Failed to Start FL Training', msg);
     }
   };
 
@@ -172,6 +227,55 @@ export const FederatedPage: React.FC = () => {
       {/* Persistent Global Active Dataset Selector */}
       <ActiveDatasetSelector />
 
+      {useActive && shouldPairBenign && activeDataset && (
+        <DisclaimerBanner
+          type="info"
+          message={`Single-class dataset (${singleClassName}): SentinelFL will automatically pair "${activeDataset.name}" with real Benign flows from the CIC-IoT-2023 baseline cache for 2-class FedAvg training.`}
+        />
+      )}
+
+      {incompatibleReason && activeDataset && (
+        <div className="rounded-[14px] border border-[#FDE68A] bg-[#FFFBEB] p-4 text-xs text-[#92400E] space-y-2.5" role="alert">
+          <div className="font-semibold text-[#111827] text-sm">
+            Missing canonical CIC IoT 2023 features in &ldquo;{activeDataset.name}&rdquo;
+          </div>
+          <p className="leading-relaxed">{incompatibleReason}</p>
+          <div className="flex flex-wrap items-center gap-2 pt-1">
+            <Button
+              size="sm"
+              variant="primary"
+              disabled={isTraining}
+              onClick={() => {
+                setTrainOn('benchmark');
+                setIncompatibleReason(null);
+              }}
+            >
+              Switch to CIC-IoT-2023 Benchmark (39 features)
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={isTraining}
+              onClick={() => handleStartTraining(true)}
+            >
+              Run anyway (fill missing features with training means — NOT valid)
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {experiment?.dataSource?.forced_compatibility && (
+        <div className="rounded-[14px] border border-[#FECACA] bg-[#FEF2F2] p-4 text-xs text-[#991B1B]" role="alert">
+          <p className="font-semibold uppercase tracking-wide">
+            Forced FedAvg Run: Missing features filled with training means (NOT scientifically valid)
+          </p>
+          <p className="mt-1">
+            {experiment.dataSource.compatibility_warning ||
+              'This training run used mean-imputed missing features. Do not cite these metrics as benchmark results.'}
+          </p>
+        </div>
+      )}
+
       {/* Header with Title and Action */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
@@ -199,7 +303,11 @@ export const FederatedPage: React.FC = () => {
             disabled={isTraining}
             title="Which data the 10 simulated clients train on"
           >
-            {activeDataset && <option value="active">Train on: {activeDataset.name}</option>}
+            {activeDataset && !isSingleBenignOnly && (
+              <option value="active">
+                Train on: {activeDataset.name}{shouldPairBenign ? ' (+ Benign baseline)' : ''}
+              </option>
+            )}
             <option value="benchmark">Train on: CIC-IoT-2023 benchmark</option>
           </select>
           <Button
@@ -215,7 +323,7 @@ export const FederatedPage: React.FC = () => {
             variant="primary"
             leftIcon={<Play className="w-3.5 h-3.5" />}
             disabled={isTraining}
-            onClick={handleStartTraining}
+            onClick={() => handleStartTraining(false)}
             className="whitespace-nowrap"
           >
             {isTraining ? `Training ${roundsTotal} rounds...` : `Run ${roundsTotal} FedAvg Rounds`}
@@ -228,7 +336,7 @@ export const FederatedPage: React.FC = () => {
           title="No federated training results available"
           description="There is no active or completed FedAvg training run recorded. Click 'Run FedAvg Round' above to dispatch a genuine federated training experiment across the edge client splits."
           actionLabel="Run FedAvg Round"
-          onAction={handleStartTraining}
+          onAction={() => handleStartTraining(false)}
         />
       ) : (
         <>

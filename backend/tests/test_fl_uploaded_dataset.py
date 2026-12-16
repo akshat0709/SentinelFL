@@ -81,3 +81,54 @@ def test_fl_rejects_single_class_or_tiny_datasets_with_reason(client, tmp_path):
 def test_fl_dataset_requires_auth(client):
     r = client.post("/api/v1/federated/train", json={"dataset_id": "ds-local-x"})
     assert r.status_code == 401
+
+
+def test_fl_pair_with_benign_allows_single_attack_class_training(client, tmp_path, monkeypatch):
+    # Create a tiny temporary cache with Benign (class 0) rows
+    cache_dir = tmp_path / "cache"
+    cache_dir.mkdir()
+    rng = np.random.default_rng(7)
+    np.save(cache_dir / "X_clean.npy", (rng.random((400, len(FEATURES))) * 50).astype(np.float32))
+    np.save(cache_dir / "y_clean.npy", np.zeros(400, dtype=np.int64))
+    monkeypatch.setattr(fl_service, "cache_dir", cache_dir)
+
+    one = _upload(client, _csv(tmp_path, 300, ["DDoS-ACK_Fragmentation"]))
+    r = client.post(
+        "/api/v1/federated/train",
+        headers=AUTH,
+        json={"dataset_id": one, "rounds": 2, "num_clients": 5, "batch_size": 64, "pair_with_benign": True},
+    )
+    assert r.status_code == 200, r.text
+    src = r.json()["data_source"]
+    assert src["paired_with_benign_cache"] is True
+    assert src["benign_rows_paired"] == 300
+    assert set(src["classes_present"]) == {"Benign", "DDoS-ACK"}
+    job = _wait(client, r.json()["job_id"])
+    assert job["status"] == "completed", job.get("error")
+    assert len(job["history"]) == 2
+
+
+def test_fl_force_incompatible_fills_missing_features_and_flags_warning(client, tmp_path):
+    rng = np.random.default_rng(11)
+    partial_cols = FEATURES[:15]
+    df = pd.DataFrame(rng.random((300, len(partial_cols))) * 50, columns=partial_cols)
+    labels = ["BenignTraffic", "DDoS-SYN_Flood", "Mirai-udpplain"]
+    df["label"] = [labels[i % len(labels)] for i in range(300)]
+    csv_path = tmp_path / "partial_15_features.csv"
+    df.to_csv(csv_path, index=False)
+
+    ds = _upload(client, csv_path)
+    rejected = client.post("/api/v1/federated/train", headers=AUTH, json={"dataset_id": ds})
+    assert rejected.status_code == 400 and "missing 24 of 39" in rejected.json()["detail"]
+
+    forced = client.post(
+        "/api/v1/federated/train",
+        headers=AUTH,
+        json={"dataset_id": ds, "rounds": 2, "num_clients": 5, "batch_size": 64, "force_incompatible": True},
+    )
+    assert forced.status_code == 200, forced.text
+    src = forced.json()["data_source"]
+    assert src["forced_compatibility"] is True
+    assert len(src["imputed_features"]) == 24
+    job = _wait(client, forced.json()["job_id"])
+    assert job["status"] == "completed", job.get("error")
