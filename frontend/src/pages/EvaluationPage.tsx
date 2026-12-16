@@ -164,7 +164,8 @@ export const EvaluationPage: React.FC = () => {
       }
     } catch (err: any) {
       const msg: string = err.message || 'Could not evaluate the active dataset.';
-      setIncompatibleReason(!forceIncompatible && /incompatible/i.test(msg) ? msg : null);
+      const isIncompatible = /incompatible|schema validation failed|missing \d+ of \d+ mandatory features/i.test(msg);
+      setIncompatibleReason(!forceIncompatible && isIncompatible ? msg : null);
       error('Evaluation Failed', msg);
     } finally {
       setIsRunningActive(false);

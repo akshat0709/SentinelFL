@@ -236,7 +236,8 @@ export const DetectionPage: React.FC = () => {
       setSelectedFlow(null);
       setForcedWarning(null);
       const msg: string = err.message || 'Could not classify active dataset flows.';
-      setIncompatibleReason(!forceIncompatible && /incompatible/i.test(msg) ? msg : null);
+      const isIncompatible = /incompatible|schema validation failed|missing \d+ of \d+ mandatory features/i.test(msg);
+      setIncompatibleReason(!forceIncompatible && isIncompatible ? msg : null);
       error('Dataset Inference Failed', msg);
     } finally {
       setIsClassifying(false);

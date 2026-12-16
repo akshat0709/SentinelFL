@@ -4,12 +4,12 @@
 
 @layer base {
   :root {
-    --bg-main: #F9F9F7;
+    --bg-main: #F7F7F8;
     --surface: #FFFFFF;
-    --text-primary: #16191D;
-    --text-muted: #616C77;
-    --brand-forest: #1C3B2C;
-    --border-color: #E2E5DF;
+    --text-primary: #111827;
+    --text-muted: #525866;
+    --brand-primary: #111827;
+    --border-color: #EDEDED;
   }
 
   body {
@@ -21,7 +21,7 @@
 
   /* Accessible focus outlines */
   :focus-visible {
-    outline: 2px solid #284E3A;
+    outline: 2px solid #111827;
     outline-offset: 2px;
   }
 }
@@ -33,16 +33,16 @@
 }
 
 ::-webkit-scrollbar-track {
-  background: #F4F5F1;
+  background: #F8F9FA;
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #D5D8D2;
-  border-radius: 3px;
+  background: #D1D5DB;
+  border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #A9B0A5;
+  background: #9CA3AF;
 }
 
 /* Print and utility styles */

@@ -9,10 +9,10 @@ interface CardProps extends React.HTMLAttributes<HTMLDivElement> {
 export const Card: React.FC<CardProps> = ({ children, className = '', isDark = false, ...props }) => {
   return (
     <div
-      className={`rounded border transition-colors ${
+      className={`rounded-[14px] border transition-colors duration-150 ${
         isDark
-          ? 'bg-surface-dark border-border-dark text-white'
-          : 'bg-surface border-border text-charcoal-900 shadow-subtle'
+          ? 'bg-[#111827] border-[#1F2937] text-white'
+          : 'bg-white border-[#EDEDED] text-[#111827]'
       } ${className}`}
       {...props}
     >
@@ -26,7 +26,7 @@ export const CardHeader: React.FC<React.HTMLAttributes<HTMLDivElement>> = ({
   className = '',
   ...props
 }) => (
-  <div className={`p-4 sm:p-5 border-b border-border-subtle ${className}`} {...props}>
+  <div className={`px-5 py-4 border-b border-[#EDEDED] ${className}`} {...props}>
     {children}
   </div>
 );
@@ -36,7 +36,7 @@ export const CardTitle: React.FC<React.HTMLAttributes<HTMLHeadingElement>> = ({
   className = '',
   ...props
 }) => (
-  <h3 className={`text-base font-semibold text-charcoal-900 tracking-tight ${className}`} {...props}>
+  <h3 className={`text-[14px] font-semibold text-[#111827] tracking-tight ${className}`} {...props}>
     {children}
   </h3>
 );
@@ -46,7 +46,7 @@ export const CardDescription: React.FC<React.HTMLAttributes<HTMLParagraphElement
   className = '',
   ...props
 }) => (
-  <p className={`text-xs text-charcoal-500 mt-1 leading-relaxed ${className}`} {...props}>
+  <p className={`text-xs text-[#525866] mt-0.5 leading-relaxed ${className}`} {...props}>
     {children}
   </p>
 );
@@ -56,7 +56,7 @@ export const CardContent: React.FC<React.HTMLAttributes<HTMLDivElement>> = ({
   className = '',
   ...props
 }) => (
-  <div className={`p-4 sm:p-5 ${className}`} {...props}>
+  <div className={`p-5 ${className}`} {...props}>
     {children}
   </div>
 );
@@ -67,7 +67,7 @@ export const CardFooter: React.FC<React.HTMLAttributes<HTMLDivElement>> = ({
   ...props
 }) => (
   <div
-    className={`p-4 sm:p-5 bg-surface-subtle/40 border-t border-border-subtle flex items-center justify-between gap-3 ${className}`}
+    className={`px-5 py-3.5 bg-[#F9FAFB] border-t border-[#F1F5F9] rounded-b-2xl flex items-center justify-between gap-3 ${className}`}
     {...props}
   >
     {children}

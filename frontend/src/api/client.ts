@@ -9,15 +9,35 @@ import { NetworkFlowRecord, BatchClassificationResult } from '@/types/detection'
 import { EvaluationExperiment } from '@/types/evaluation';
 import { LogEntry } from '@/types/logs';
 
+async function fetchWithTimeout(
+  input: RequestInfo | URL,
+  init: RequestInit = {},
+  timeoutMs = 2500
+): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(input, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function getAuthHeaders(): Promise<HeadersInit> {
+  const localToken = localSession.get();
+  if (localToken) {
+    return {
+      'Accept': 'application/json',
+      'Authorization': `Bearer ${localToken}`,
+    };
+  }
   try {
     const { data: { session } } = await supabase.auth.getSession();
     const headers: Record<string, string> = {
       'Accept': 'application/json',
     };
-    const token = session?.access_token || localSession.get();
-    if (token) {
-      headers['Authorization'] = `Bearer ${token}`;
+    if (session?.access_token) {
+      headers['Authorization'] = `Bearer ${session.access_token}`;
     }
     return headers;
   } catch {
@@ -64,6 +84,8 @@ export interface FLTrainingConfig {
   num_clients?: number;
   max_samples_per_client?: number;
   dataset_id?: string;
+  pair_with_benign?: boolean;
+  force_incompatible?: boolean;
 }
 
 export class ApiClient {
@@ -133,7 +155,7 @@ export class ApiClient {
    */
   async getModelHealth(): Promise<ModelHealth | null> {
     try {
-      const res = await fetch(`${this.baseUrl}/api/v1/models/health`);
+      const res = await fetchWithTimeout(`${this.baseUrl}/api/v1/models/health`);
       if (res.ok) {
         return await res.json();
       }
@@ -149,7 +171,7 @@ export class ApiClient {
    */
   async getModels(): Promise<{ data: ModelItem[]; isBackend: boolean }> {
     try {
-      const res = await fetch(`${this.baseUrl}/api/v1/models/`);
+      const res = await fetchWithTimeout(`${this.baseUrl}/api/v1/models/`);
       if (res.ok) {
         const data = await res.json();
         if (Array.isArray(data) && data.length > 0) {
@@ -574,7 +596,7 @@ export class ApiClient {
     try {
       let targetId = runId;
       if (!targetId) {
-        const runsRes = await fetch(`${this.baseUrl}/api/v1/federated/runs`);
+        const runsRes = await fetchWithTimeout(`${this.baseUrl}/api/v1/federated/runs`);
         if (runsRes.ok) {
           const runs = await runsRes.json();
           const primary = runs.find((r: any) => !r.is_centralized && r.run_id.startsWith('A_iid')) || runs[0];
@@ -582,7 +604,7 @@ export class ApiClient {
         }
       }
       if (targetId) {
-        const detailRes = await fetch(`${this.baseUrl}/api/v1/federated/runs/${encodeURIComponent(targetId)}`);
+        const detailRes = await fetchWithTimeout(`${this.baseUrl}/api/v1/federated/runs/${encodeURIComponent(targetId)}`);
         if (detailRes.ok) {
           return { data: mapFLRunDetail(await detailRes.json()), isBackend: true };
         }
@@ -657,7 +679,7 @@ export class ApiClient {
     if (params?.limit) url.searchParams.set('limit', String(params.limit));
     if (params?.offset) url.searchParams.set('offset', String(params.offset));
 
-    const res = await fetch(url.toString());
+    const res = await fetchWithTimeout(url.toString());
     if (!res.ok) {
       throw new Error(`Failed to fetch audit logs: ${res.statusText}`);
     }

@@ -23,6 +23,10 @@ class FLTrainRequest(BaseModel):
     max_samples_per_client: Optional[int] = Field(None, description="Optional cap on samples per client for fast rounds")
     dataset_id: Optional[str] = Field(None, description="Train on this uploaded workspace dataset instead of the "
                                                        "built-in CIC-IoT-2023 benchmark cache (requires auth)")
+    pair_with_benign: bool = Field(False, description="If an uploaded dataset contains only 1 attack class, pair it "
+                                                      "with real Benign flows from the built-in cache for 2-class training")
+    force_incompatible: bool = Field(False, description="Run anyway when canonical features are missing by filling "
+                                                        "missing columns with training means (NOT scientifically valid)")
 
 
 class FLJobStatusResponse(BaseModel):

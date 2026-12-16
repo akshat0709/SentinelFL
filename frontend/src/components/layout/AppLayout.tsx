@@ -4,6 +4,7 @@ import { Sidebar } from './Sidebar';
 import { TopNav } from './TopNav';
 import { storage } from '@/lib/storage';
 import { useToast } from '@/components/ui/Toast';
+import { useAuth } from '@/contexts/AuthContext';
 
 export const AppLayout: React.FC = () => {
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -12,6 +13,7 @@ export const AppLayout: React.FC = () => {
   });
   const location = useLocation();
   const { info } = useToast();
+  const { profile } = useAuth();
 
   const handleToggleDemoMode = () => {
     const updated = !isDemoMode;
@@ -30,10 +32,12 @@ export const AppLayout: React.FC = () => {
     }
   };
 
+  const firstName = profile?.name ? profile.name.split(' ')[0] : 'Researcher';
+
   const pageMeta: Record<string, { title: string; description: string }> = {
     '/dashboard': {
-      title: 'Security & Experiment Overview',
-      description: 'Centralized posture, federated learning status, and IoT threat detection telemetry.',
+      title: 'Dashboard',
+      description: `Hello again, ${firstName} — monitoring IoT edge gateways, FedAvg rounds, and 7-class botnet detections.`,
     },
     '/datasets': {
       title: 'Dataset Management & Schema Inspection',
@@ -75,7 +79,7 @@ export const AppLayout: React.FC = () => {
   };
 
   return (
-    <div className="flex h-screen bg-background text-charcoal-900 overflow-hidden font-sans">
+    <div className="flex h-screen bg-[#F7F7F8] text-[#111827] overflow-hidden font-sans">
       {/* Sidebar */}
       <Sidebar
         isOpen={sidebarOpen}
@@ -92,7 +96,7 @@ export const AppLayout: React.FC = () => {
         />
 
         <main className="flex-1 overflow-y-auto px-4 sm:px-6 lg:px-8 py-6">
-          <div className="max-w-7xl mx-auto space-y-6">
+          <div className="max-w-[1360px] mx-auto space-y-5">
             <Outlet context={{ isDemoMode }} />
           </div>
         </main>
